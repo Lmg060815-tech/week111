@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Check Python syntax
+        run: python -m compileall -q server.py stock1-app/server.py
+
+      - name: Smoke test - sales dashboard
+        run: |
+          set -euo pipefail
+          python server.py &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/api/dashboard -o /tmp/dashboard.json; then
+              break
+            fi
+            sleep 1
+          done
+          test -s /tmp/dashboard.json
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          payload = json.loads(Path("/tmp/dashboard.json").read_text())
+          required = {"summary", "monthlySales", "topProducts", "demographics"}
+          assert required <= payload.keys(), payload.keys()
+          assert len(payload["monthlySales"]) == 12
+          print("sales dashboard API: OK")
+          PY
+
+          curl -fsS http://127.0.0.1:8000/ -o /tmp/dashboard-index.html
+          grep -q 'app.jsx' /tmp/dashboard-index.html
+          echo "sales dashboard static files: OK"
+
+      - name: Smoke test - stock1-app
+        run: |
+          set -euo pipefail
+          cd stock1-app
+          python server.py &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8002/ -o /tmp/stock-index.html; then
+              break
+            fi
+            sleep 1
+          done
+          test -s /tmp/stock-index.html
+          grep -q 'app.jsx' /tmp/stock-index.html
+
+          status=$(curl -sS -o /tmp/stock-error.json -w '%{http_code}' 'http://127.0.0.1:8002/api/stock?symbol=')
+          test "$status" = "400"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          payload = json.loads(Path("/tmp/stock-error.json").read_text())
+          assert "error" in payload, payload
+          print("stock1-app validation API: OK")
+          PY
+          echo "stock1-app static files: OK"
