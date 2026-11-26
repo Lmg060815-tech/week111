@@ -94,7 +94,7 @@ Two GitHub Actions workflows live in `.github/workflows/`. The project has no de
 
 Runs on pushes and pull requests to `main`/`master`, on manual dispatch, and as a reusable workflow (`workflow_call`) for the CD gate.
 
-- Checks out the code and sets up Python 3.8–3.12 (matrix, failures do not cancel other versions).
+- Checks out the code and sets up Python 3.10–3.13 (matrix, failures do not cancel other versions).
 - Compiles both `server.py` files to catch syntax errors.
 - Starts each server locally and smoke-tests it:
   - `GET /api/dashboard` returns the expected JSON shape with 12 monthly entries.
