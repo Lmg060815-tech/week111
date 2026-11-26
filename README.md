@@ -118,3 +118,29 @@ Runs on pushes to `main`/`master`, on `v*` tags, and on manual dispatch.
 3. On a `v*` tag (for example `v1.0.0`), publishes a GitHub Release with both archives and auto-generated release notes. Pushing a regular commit to `main` only builds the artifacts.
 
 The release step uses `softprops/action-gh-release@v2` and requires `contents: write` permission, which the workflow declares.
+
+## Order data pipeline & Flask dashboard
+
+A second, independent feature that cleans the order/customer CSV files in `data/`, merges them into `dashboard.db`, and displays the result in a Flask app.
+
+### Files
+
+- `data/orders.csv` — `order_id, customer_id, amount, currency`
+- `data/customers.csv` — `customer_id, customer_name, region`
+- `clean_and_merge.py` — deduplicates both files, converts `amount` to `amount_cny` (USD 6.9, EUR 7.5, CNY 1.0, JPY 0.05), joins on `customer_id`, and writes `merged_orders` and `region_summary` tables to `dashboard.db`
+- `app.py` + `templates/index.html` — Flask frontend showing the merged orders and the average CNY amount per region; the page polls `/api/dashboard` every 2 seconds so it updates when the database changes
+- `requirements.txt` — pandas and Flask (`sqlite3` is in the Python standard library)
+
+### Run locally
+
+```bash
+pip install -r requirements.txt
+python3 clean_and_merge.py   # regenerate dashboard.db
+python3 app.py               # open http://127.0.0.1:5001
+```
+
+### Data pipeline workflow — `.github/workflows/data-pipeline.yml`
+
+Triggers on any push that changes a file under `data/` (plus manual dispatch). It sets up Python 3.11, installs `requirements.txt`, runs `clean_and_merge.py`, and commits the regenerated `dashboard.db` back to the repository. It uses `contents: write` permission so the bot can push that commit.
+
+Because the workflow only watches `data/**`, committing `dashboard.db` does not trigger it again.
